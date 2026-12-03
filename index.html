@@ -2404,7 +2404,18 @@ function loadPoints(){
             var n = Math.floor(Number(num.value));
             if(!(n >= 1)) { say("pointsMsg", "How many?", "err"); return; }
             give.disabled = true;
-            invokeOn("givepoints", { action: kind, id:u.id, amount:n }).then(function(r){
+            /* Gifts over 1,000,000 need the secret admin password (the server asks; we ask you, then try again). */
+            function send(secret){
+              var p = { action: kind, id:u.id, amount:n }; if (secret) p.secret = secret;
+              return invokeOn("givepoints", p).catch(function(e){
+                if (!/secret admin password/i.test(e.message) || /Too many|none is set/i.test(e.message)) throw e;
+                var s = window.prompt((/Wrong/i.test(e.message) ? "Wrong password. " : "") + "Giving " + n.toLocaleString() + " to " + label + " needs your secret admin password:");
+                if (!s) throw new Error("Not given.");
+                return send(s);
+              });
+            }
+            send().then(function(r){
+              give.disabled = false;
               say("pointsMsg", "Gave " + label + " " + n + (kind === "give" ? "p" : " Launchpad Pounds") + ".", "ok");
               return loadPoints();
             }).catch(function(e){ give.disabled = false; say("pointsMsg", e.message, "err"); });
