@@ -98,6 +98,7 @@ dialog input{width:100%;margin:8px 0 14px}
   <button role="tab" data-tab="services">Services</button>
   <button role="tab" data-tab="people">People</button>
   <button role="tab" data-tab="chausima">Chausima</button>
+  <button role="tab" data-tab="apikeys">API keys</button>
   <button role="tab" data-tab="log">Log</button>
   <button role="tab" data-tab="more">More</button>
 </nav>
@@ -188,6 +189,22 @@ dialog input{width:100%;margin:8px 0 14px}
     <div class="grid" id="chzCards" style="margin-bottom:12px"></div>
     <div class="wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Last sign-in</th><th>Made</th><th></th></tr></thead><tbody id="chz"></tbody></table></div>
     <p class="note">Anyone can make a Chausima Account at chausima.com/account. It opens Chausima tools (like the Suite) but has no inbox. Turning an account off stops it signing in straight away; deleting removes it for good. Your own account (shiv) is protected. Mailboxes are in <a href="https://mail.chausima.com/admin" style="color:var(--blue)">Chausima Mail admin</a>.</p>
+  </section>
+
+  <section id="t-apikeys" hidden>
+    <div class="row" style="justify-content:space-between"><h2>API keys</h2><button class="btn" data-do="keys">Refresh</button></div>
+    <div class="grid" id="keyCards" style="margin-bottom:12px"></div>
+    <h2>Make an admin code</h2>
+    <div class="card">
+      <p class="note" style="margin-top:0">An admin code makes one API key unlimited. Each code works once and runs out after 7 days. It's shown once here: send it to the person yourself.</p>
+      <div class="row"><input id="codeNote" placeholder="Who it's for (optional)" maxlength="80" aria-label="Who the code is for"><button class="btn" data-do="key-code">Make a code</button></div>
+      <p id="codeOut" style="font:600 1.3rem ui-monospace,monospace;letter-spacing:.06em;margin:12px 0 0" hidden></p>
+    </div>
+    <h2>Unlimited keys</h2>
+    <div class="wrap"><table><thead><tr><th>Key</th><th>Owner</th><th>Note</th><th>Today</th><th></th></tr></thead><tbody id="keysUnl"></tbody></table></div>
+    <h2>Busiest today</h2>
+    <div class="wrap"><table><thead><tr><th>Key</th><th>Owner</th><th>Kind</th><th>Today</th><th></th></tr></thead><tbody id="keysBusy"></tbody></table></div>
+    <p class="note">People make keys at <a href="https://auth.chausima.com/apikeys/" style="color:var(--blue)">auth.chausima.com/apikeys</a>. Free keys (no sign-in) get 1,000 calls a day and only the safety check; Launchpad keys get 25,000 a day and also Launchpad AI and Remix, which keep their own safety checks and limits.</p>
   </section>
 
   <section id="t-log" hidden>
@@ -338,6 +355,20 @@ function drawPeople() {
 
 /* ---- Chausima Accounts ---- */
 var chzList = [];
+function loadKeys() {
+  return call("apikeys").then(function (j) {
+    $("keyCards").innerHTML = card("Keys", String(j.keys), j.free + " free, " + (j.keys - j.free) + " Launchpad") +
+      card("Calls today", Number(j.calls_today).toLocaleString("en-GB"), "all keys") +
+      card("Unlimited", String(j.unlimited.length), j.codes_waiting + " code" + (j.codes_waiting === 1 ? "" : "s") + " not used yet");
+    function row(k, third, unl) {
+      return "<tr><td><b>" + esc(k.name) + "</b><br><small>" + esc(k.starts) + "</small></td><td>" + esc(k.email || "free key") + "</td><td>" + esc(third) +
+        "</td><td>" + Number(k.today).toLocaleString("en-GB") + "</td><td>" + (unl ? '<button class="btn" data-key-limit="' + esc(k.id) + '">Normal limit</button> ' : "") +
+        '<button class="btn" data-key-del="' + esc(k.id) + '">Delete</button></td></tr>';
+    }
+    $("keysUnl").innerHTML = j.unlimited.map(function (k) { return row(k, k.unlimited_note || "", true); }).join("") || '<tr><td colspan="5">None yet.</td></tr>';
+    $("keysBusy").innerHTML = j.busiest.map(function (k) { return row(k, k.tier, false); }).join("") || '<tr><td colspan="5">No calls today.</td></tr>';
+  }).catch(function (e) { toast(e.message); });
+}
 function loadChz() { return call("chz_users").then(function (j) { chzList = j.users; drawChz(); }).catch(function (e) { toast(e.message); }); }
 function drawChz() {
   var q = $("findChz").value.trim().toLowerCase(), week = Date.now() - 7 * 864e5;
@@ -382,6 +413,7 @@ function show(tab) {
   if (tab === "people" && !loaded.people) { loaded.people = 1; loadPeople(); }
   if (tab === "log") loadLog();
   if (tab === "chausima") loadChz();
+  if (tab === "apikeys") loadKeys();
   try { history.replaceState(null, "", "#" + tab); } catch (e) {}
 }
 document.querySelector("nav").addEventListener("click", function (e) { var b = e.target.closest("button[data-tab]"); if (b) show(b.dataset.tab); });
@@ -390,6 +422,18 @@ document.addEventListener("click", function (e) {
   var b = e.target.closest("button"); if (!b || b.closest("nav") || b.closest("dialog")) return;
   if (b.dataset.do === "refresh") return loadStatus().then(function () { toast("Up to date."); });
   if (b.dataset.do === "log") return loadLog();
+  if (b.dataset.do === "keys") return loadKeys();
+  if (b.dataset.do === "key-code") {
+    b.disabled = true;
+    return call("apikey_code", { note: $("codeNote").value.trim() }).then(function (j) {
+      b.disabled = false; $("codeOut").textContent = j.code; $("codeOut").hidden = false; $("codeNote").value = ""; toast("Code made. It works once, for " + j.days + " days."); loadKeys();
+    }).catch(function (e) { b.disabled = false; toast(e.message); });
+  }
+  if (b.dataset.keyLimit) return call("apikey_limit", { id: b.dataset.keyLimit }).then(function () { toast("Back to its normal limit."); loadKeys(); }).catch(function (e) { toast(e.message); });
+  if (b.dataset.keyDel) {
+    if (!confirm("Delete this key? Anything using it stops working.")) return;
+    return call("apikey_delete", { id: b.dataset.keyDel }).then(function () { toast("Key deleted."); loadKeys(); }).catch(function (e) { toast(e.message); });
+  }
   if (b.dataset.year) {
     var y = years.filter(function (x) { return x.prefix === b.dataset.year; })[0];
     return call("year_set", { prefix: y.prefix, open: !y.open }).then(function (j) { years = j.years; drawYears(); toast(y.label + (y.open ? " closed." : " open.")); }).catch(function (e) { toast(e.message); });
